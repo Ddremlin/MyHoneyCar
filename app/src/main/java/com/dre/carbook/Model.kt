@@ -86,6 +86,8 @@ data class Expense(
     val fullTank: Boolean = true,
     val note: String = "",
     val serviceId: String? = null,
+    /** Разовая работа (вне регламента), к которой относится расход. */
+    val workId: String? = null,
     /** Имена файлов фото чеков в каталоге receipts. */
     val photos: List<String> = emptyList(),
 )
@@ -100,21 +102,34 @@ data class ServiceItem(
     val lastDate: LocalDate? = null,
 )
 
+/** Разовая работа вне регламента ТО: ремонт, замена лампы, развал-схождение и т.п. Стоимость — в связанном расходе. */
+data class Work(
+    val id: String = newId(),
+    val carId: String,
+    val name: String,
+    val date: LocalDate,
+    val mileage: Int? = null,
+    val note: String = "",
+)
+
 data class AppData(
     val cars: List<Car> = emptyList(),
     val expenses: List<Expense> = emptyList(),
     val services: List<ServiceItem> = emptyList(),
+    val works: List<Work> = emptyList(),
     val selectedCarId: String? = null,
     val currency: Currency = Currency.RUB,
 ) {
     val car: Car? get() = cars.firstOrNull { it.id == selectedCarId } ?: cars.firstOrNull()
     fun expensesOf(carId: String) = expenses.filter { it.carId == carId }
     fun servicesOf(carId: String) = services.filter { it.carId == carId }
+    fun worksOf(carId: String) = works.filter { it.carId == carId }
+    fun expenseOfWork(workId: String) = expenses.firstOrNull { it.workId == workId }
 
     /** Актуальный пробег автомобиля. */
     fun currentKm(car: Car): Int =
         maxOf(car.odometer + car.tripKm.toInt(), expensesOf(car.id).maxOfOrNull { it.mileage ?: 0 } ?: 0,
-            servicesOf(car.id).maxOfOrNull { it.lastKm ?: 0 } ?: 0)
+            servicesOf(car.id).maxOfOrNull { it.lastKm ?: 0 } ?: 0, worksOf(car.id).maxOfOrNull { it.mileage ?: 0 } ?: 0)
 }
 
 fun newId(): String = UUID.randomUUID().toString()
@@ -170,6 +185,7 @@ object Json {
                 put("category", e.category.name); put("amount", e.amount)
                 putOpt("mileage", e.mileage); putOpt("liters", e.liters)
                 put("fullTank", e.fullTank); put("note", e.note); putOpt("serviceId", e.serviceId)
+                putOpt("workId", e.workId)
                 if (e.photos.isNotEmpty()) put("photos", JSONArray(e.photos))
             }
         }))
@@ -178,6 +194,12 @@ object Json {
                 put("id", s.id); put("carId", s.carId); put("name", s.name)
                 putOpt("intervalKm", s.intervalKm); putOpt("intervalMonths", s.intervalMonths)
                 putOpt("lastKm", s.lastKm); putOpt("lastDate", s.lastDate?.toString())
+            }
+        }))
+        put("works", JSONArray(d.works.map { w ->
+            JSONObject().apply {
+                put("id", w.id); put("carId", w.carId); put("name", w.name); put("date", w.date.toString())
+                putOpt("mileage", w.mileage); put("note", w.note)
             }
         }))
     }.toString(1)
@@ -209,7 +231,7 @@ object Json {
                 amount = e.getLong("amount"), mileage = e.optIntOrNull("mileage"),
                 liters = if (e.has("liters") && !e.isNull("liters")) e.getDouble("liters") else null,
                 fullTank = e.optBoolean("fullTank", true), note = e.optString("note"),
-                serviceId = e.optStringOrNull("serviceId"),
+                serviceId = e.optStringOrNull("serviceId"), workId = e.optStringOrNull("workId"),
                 photos = e.optJSONArray("photos").strings(),
             )
         }
@@ -220,8 +242,14 @@ object Json {
                 lastKm = s.optIntOrNull("lastKm"), lastDate = s.optStringOrNull("lastDate")?.let(LocalDate::parse),
             )
         }
+        val works = o.optJSONArray("works").objects().map { w ->
+            Work(
+                id = w.getString("id"), carId = w.getString("carId"), name = w.getString("name"),
+                date = LocalDate.parse(w.getString("date")), mileage = w.optIntOrNull("mileage"), note = w.optString("note"),
+            )
+        }
         val migrated = if (o.optInt("version", 1) < 2) migrateInsurance(services) else services
-        return AppData(cars, expenses, migrated, o.optStringOrNull("selectedCarId"),
+        return AppData(cars, expenses, migrated, works, o.optStringOrNull("selectedCarId"),
             Currency.of(o.optStringOrNull("currency")))
     }
 

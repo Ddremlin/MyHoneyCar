@@ -15,8 +15,8 @@ android {
         applicationId = "com.dre.carbook"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     val keystoreProps = rootProject.file("keystore.properties").takeIf { it.exists() }

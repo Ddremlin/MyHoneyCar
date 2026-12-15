@@ -39,8 +39,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import com.dre.carbook.AppData
 import com.dre.carbook.Car
+import com.dre.carbook.Category
+import com.dre.carbook.Work
+import com.dre.carbook.moneyInput
 import com.dre.carbook.DueState
 import com.dre.carbook.ServiceItem
 import com.dre.carbook.ServiceStatus
@@ -64,6 +71,9 @@ fun ServiceScreen(data: AppData, car: Car, modifier: Modifier) {
     var creating by remember { mutableStateOf(false) }
     var doneFor by remember { mutableStateOf<ServiceItem?>(null) }
     var odoDialog by remember { mutableStateOf(false) }
+    var workEdit by remember { mutableStateOf<Work?>(null) }
+    var workCreating by remember { mutableStateOf(false) }
+    val works = data.worksOf(car.id).sortedWith(compareByDescending<Work> { it.date }.thenByDescending { it.mileage ?: 0 })
 
     Box(modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -100,6 +110,25 @@ fun ServiceScreen(data: AppData, car: Car, modifier: Modifier) {
             }
             items(statuses, key = { it.item.id }) { st ->
                 ServiceCard(st) { selected = st }
+            }
+            item {
+                Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Прочие работы", style = MaterialTheme.typography.titleMedium)
+                        Text("Разовые работы вне регламента", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    TextButton(onClick = { workCreating = true }) { Icon(Icons.Filled.Add, null); Text(" Добавить") }
+                }
+            }
+            if (works.isEmpty()) item {
+                Text("Пока нет. Сюда — ремонт, замена ламп, развал-схождение и всё, чего нет в регламенте.",
+                    Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(works, key = { "w" + it.id }) { w ->
+                WorkCard(w, data.expenseOfWork(w.id)?.amount) { workEdit = w }
             }
             item { Spacer(Modifier.size(88.dp)) }
         }
@@ -149,6 +178,19 @@ fun ServiceScreen(data: AppData, car: Car, modifier: Modifier) {
             onDismiss = { creating = false; editing = null },
             onSave = { repo.saveService(it); creating = false; editing = null },
             onDelete = { repo.deleteService(it.id); editing = null },
+        )
+    }
+
+    if (workCreating || workEdit != null) {
+        val w = workEdit
+        val linked = w?.let { data.expenseOfWork(it.id) }
+        WorkEditor(
+            initial = w, carId = car.id, currentKm = currentKm,
+            initialAmount = linked?.amount, initialCategory = linked?.category ?: Category.REPAIR,
+            suggestions = (data.worksOf(car.id).map { it.name } + data.servicesOf(car.id).map { it.name }).distinct(),
+            onDismiss = { workCreating = false; workEdit = null },
+            onSave = { work, amount, cat -> repo.saveWork(work, amount, cat); workCreating = false; workEdit = null },
+            onDelete = { repo.deleteWork(it.id); workEdit = null },
         )
     }
 
@@ -312,6 +354,98 @@ private fun ServiceEditor(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Удалить «${initial.name}»?") },
             text = { Text("Записи расходов сохранятся.") },
+            confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete(initial) }) { Text("Удалить") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } },
+        )
+    }
+}
+
+@Composable
+private fun WorkCard(w: Work, amount: Long?, onClick: () -> Unit) {
+    Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clickable(onClick = onClick)) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(w.name, style = MaterialTheme.typography.titleMedium)
+                Text(listOfNotNull(dateText(w.date), w.mileage?.let { km(it) }).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (w.note.isNotBlank()) Text(w.note, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+            }
+            amount?.let { Text(money(it), style = MaterialTheme.typography.titleSmall) }
+        }
+    }
+}
+
+private val WORK_CATEGORIES = listOf(Category.REPAIR, Category.SERVICE, Category.PARTS, Category.TIRES, Category.OTHER)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WorkEditor(
+    initial: Work?,
+    carId: String,
+    currentKm: Int,
+    initialAmount: Long?,
+    initialCategory: Category,
+    suggestions: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (Work, Long?, Category) -> Unit,
+    onDelete: (Work) -> Unit,
+) {
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var date by remember { mutableStateOf(initial?.date ?: LocalDate.now()) }
+    var kmText by remember { mutableStateOf(initial?.mileage?.toString() ?: currentKm.takeIf { it > 0 }?.toString() ?: "") }
+    var amount by remember { mutableStateOf(initialAmount?.let { moneyInput(it) } ?: "") }
+    var category by remember { mutableStateOf(initialCategory) }
+    var note by remember { mutableStateOf(initial?.note ?: "") }
+    var confirmDelete by remember { mutableStateOf(false) }
+    val kmVal = parseInt(kmText)
+    val amountVal = parseMoney(amount)
+    val ok = name.isNotBlank() && (kmText.isBlank() || kmVal != null) && (amount.isBlank() || amountVal != null)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Новая работа" else "Работа") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SuggestField(name, { name = it }, "Что сделано", suggest = { q ->
+                    if (q.isBlank()) emptyList() else suggestions.filter { it.contains(q.trim(), ignoreCase = true) }.take(6)
+                })
+                DateField(date, { date = it })
+                Field(kmText, { kmText = it }, "Пробег", keyboard = KeyboardType.Number, suffix = "км",
+                    error = kmText.isNotBlank() && kmVal == null)
+                Field(amount, { amount = it }, "Стоимость (необязательно)", keyboard = KeyboardType.Decimal, suffix = currencySymbol,
+                    error = amount.isNotBlank() && amountVal == null)
+                if (amountVal != null && amountVal > 0) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    WORK_CATEGORIES.forEach { c ->
+                        FilterChip(selected = category == c, onClick = { category = c }, label = { Text(c.title) })
+                    }
+                }
+                Field(note, { note = it }, "Комментарий (сервис, запчасти)", singleLine = false)
+                Text("Если указана стоимость, она попадёт в расходы.", style = MaterialTheme.typography.bodySmall)
+                if (initial != null) {
+                    HorizontalDivider()
+                    TextButton(onClick = { confirmDelete = true }) {
+                        Text("Удалить работу", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = ok, onClick = {
+                onSave(
+                    Work(id = initial?.id ?: com.dre.carbook.newId(), carId = carId, name = name.trim(), date = date,
+                        mileage = kmVal, note = note.trim()),
+                    amountVal, category,
+                )
+            }) { Text("Сохранить") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Отмена") } },
+    )
+
+    if (confirmDelete && initial != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Удалить «${initial.name}»?") },
+            text = { Text("Запись расхода сохранится.") },
             confirmButton = { TextButton(onClick = { confirmDelete = false; onDelete(initial) }) { Text("Удалить") } },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Отмена") } },
         )

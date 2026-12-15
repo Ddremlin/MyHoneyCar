@@ -61,9 +61,13 @@ class CalcTest {
             cars = listOf(car),
             expenses = listOf(fuel(5100, 33.5, full = false).copy(carId = car.id, note = "Лукойл \"92\"", photos = listOf("a.jpg", "b.jpg"))),
             services = defaultServices(car.id),
+            works = listOf(Work(id = "w1", carId = car.id, name = "Замена лампы ближнего", date = LocalDate.of(2026, 12, 1),
+                mileage = 5200, note = "H7")),
             selectedCarId = car.id,
         )
-        assertEquals(data, Json.decode(Json.encode(data)))
+        val withWork = data.copy(expenses = data.expenses + fuel(5200, 1.0).copy(carId = car.id, workId = "w1"))
+        assertEquals(withWork, Json.decode(Json.encode(withWork)))
+        assertEquals(5200, withWork.currentKm(car).coerceAtMost(5200))
     }
 
     @Test fun currentKmIncludesTrips() {

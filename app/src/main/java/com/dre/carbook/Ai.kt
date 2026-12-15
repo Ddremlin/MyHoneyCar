@@ -225,12 +225,20 @@ object Ai {
                 .filter { it.category in REPAIR_CATEGORIES && it.note.isNotBlank() }
                 .sortedByDescending { it.date }
                 .take(15)
-            if (repairs.isNotEmpty()) {
+            // разовые работы без стоимости (со стоимостью уже попали в расходы выше)
+            val works = d.worksOf(car.id).filter { d.expenseOfWork(it.id) == null }
+                .sortedByDescending { it.date }.take(15)
+            if (repairs.isNotEmpty() || works.isNotEmpty()) {
                 appendLine()
                 appendLine("ПОСЛЕДНИЕ РАБОТЫ И ЗАПЧАСТИ")
                 repairs.forEach { e ->
                     val at = e.mileage?.let { ", $it км" }.orEmpty()
                     appendLine("• ${e.date}$at — ${e.category.title}: ${e.note.take(200)}")
+                }
+                works.forEach { w ->
+                    val at = w.mileage?.let { ", $it км" }.orEmpty()
+                    val text = listOf(w.name, w.note).filter { it.isNotBlank() }.joinToString(" — ")
+                    appendLine("• ${w.date}$at — работа: ${text.take(200)}")
                 }
             }
         }.trimEnd()

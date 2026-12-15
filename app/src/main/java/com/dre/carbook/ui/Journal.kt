@@ -250,7 +250,7 @@ fun ExpenseEditor(
                                             category = category, amount = amountVal, mileage = mileageVal,
                                             liters = if (isFuel) parseDecimal(liters)?.takeIf { it > 0 } else null,
                                             fullTank = if (isFuel) full else true, note = note.trim(),
-                                            serviceId = initial?.serviceId, photos = photos,
+                                            serviceId = initial?.serviceId, workId = initial?.workId, photos = photos,
                                         )
                                     )
                                 }

@@ -105,6 +105,7 @@ class Repo(context: Context) {
             cars = cars,
             expenses = d.expenses.filter { it.carId != id },
             services = d.services.filter { it.carId != id },
+            works = d.works.filter { it.carId != id },
             selectedCarId = if (d.selectedCarId == id) cars.firstOrNull()?.id else d.selectedCarId,
         )
     }
@@ -167,6 +168,39 @@ class Repo(context: Context) {
             serviceId = s.id,
         ) else d.expenses
         d.withKnownKm(s.carId, km).copy(services = d.services.map { if (it.id == s.id) updated else it }, expenses = expenses)
+    }
+
+    // ---------- прочие работы ----------
+
+    /**
+     * Сохранить разовую работу. При сумме > 0 создаётся или обновляется связанный расход
+     * (фото чеков сохраняются); без суммы связанный расход удаляется.
+     */
+    fun saveWork(w: Work, amount: Long?, category: Category) = edit { d ->
+        val old = d.expenseOfWork(w.id)
+        val note = listOf(w.name, w.note).filter { it.isNotBlank() }.joinToString(" — ")
+        val expenses = when {
+            amount != null && amount > 0 && old != null -> d.expenses.map {
+                if (it.id == old.id) it.copy(date = w.date, mileage = w.mileage, amount = amount, category = category, note = note) else it
+            }
+            amount != null && amount > 0 -> d.expenses + Expense(carId = w.carId, date = w.date, category = category,
+                amount = amount, mileage = w.mileage, note = note, workId = w.id)
+            old != null -> { deletePhotos(old.photos); d.expenses.filter { it.id != old.id } }
+            else -> d.expenses
+        }
+        val exists = d.works.any { it.id == w.id }
+        d.withKnownKm(w.carId, w.mileage).copy(
+            works = if (exists) d.works.map { if (it.id == w.id) w else it } else d.works + w,
+            expenses = expenses,
+        )
+    }
+
+    /** Удалить работу; запись расхода остаётся. */
+    fun deleteWork(id: String) = edit { d ->
+        d.copy(
+            works = d.works.filter { it.id != id },
+            expenses = d.expenses.map { if (it.workId == id) it.copy(workId = null) else it },
+        )
     }
 
     // ---------- ELM OBD ----------
